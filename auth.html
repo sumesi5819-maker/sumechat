@@ -1,0 +1,150 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>SumeChat - 認証</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style> /* 小さな調整 */ body { -webkit-font-smoothing:antialiased; } </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-blue-50 to-indigo-100 flex items-center justify-center">
+  <div class="w-full max-w-md p-6">
+    <div id="authBox" class="bg-white rounded-2xl shadow p-6">
+      <h1 class="text-2xl font-bold text-center text-indigo-700 mb-4">SumeChat</h1>
+
+      <!-- サインアップ -->
+      <form id="signupForm" class="mb-5">
+        <h2 class="text-lg font-semibold mb-2">新規登録</h2>
+        <input name="email" type="email" placeholder="メールアドレス" required class="w-full p-2 border rounded mb-2" />
+        <input name="password" type="password" placeholder="パスワード (6文字以上)" required class="w-full p-2 border rounded mb-3" />
+        <button class="w-full bg-indigo-600 text-white py-2 rounded">登録して続ける</button>
+      </form>
+
+      <!-- ログイン -->
+      <form id="loginForm">
+        <h2 class="text-lg font-semibold mb-2">ログイン</h2>
+        <input name="email" type="email" placeholder="メールアドレス" required class="w-full p-2 border rounded mb-2" />
+        <input name="password" type="password" placeholder="パスワード" required class="w-full p-2 border rounded mb-3" />
+        <button class="w-full bg-blue-600 text-white py-2 rounded">ログイン</button>
+      </form>
+    </div>
+
+    <div id="welcomeBox" class="hidden mt-4 bg-white p-4 rounded-2xl shadow text-center">
+      <p id="status" class="text-gray-700 mb-3">ログイン中</p>
+      <button id="continueBtn" class="bg-indigo-600 text-white px-4 py-2 rounded mr-2">続行</button>
+      <button id="logoutBtn" class="bg-red-500 text-white px-4 py-2 rounded">ログアウト</button>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+    import { getAuth, createUserWithEmailAndPassword, signInWithEmailAndPassword, signOut, onAuthStateChanged, updateProfile } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { getFirestore, doc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    // ---- あなたの Firebase 設定 ----
+    const firebaseConfig = {
+      apiKey: "AIzaSyDPTL2NqEI64iBiMERkMm-YpIML_v9Tt70",
+      authDomain: "sumechat-bd830.firebaseapp.com",
+      projectId: "sumechat-bd830",
+      storageBucket: "sumechat-bd830.firebasestorage.app",
+      messagingSenderId: "384741331949",
+      appId: "1:384741331949:web:b02a286994d317490f4de4",
+      measurementId: "G-MQY6CT38Q3"
+    };
+    // --------------------------------
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const signupForm = document.getElementById("signupForm");
+    const loginForm = document.getElementById("loginForm");
+    const welcomeBox = document.getElementById("welcomeBox");
+    const authBox = document.getElementById("authBox");
+    const status = document.getElementById("status");
+    const continueBtn = document.getElementById("continueBtn");
+    const logoutBtn = document.getElementById("logoutBtn");
+
+    // 新規登録ボタン
+    signupForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = e.target.email.value.trim();
+      const password = e.target.password.value;
+      try {
+        await createUserWithEmailAndPassword(auth, email, password);
+        // onAuthStateChanged が動いて遷移判定をする
+      } catch (err) {
+        alertAuthError(err);
+      }
+    });
+
+    // ログインボタン
+    loginForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const email = e.target.email.value.trim();
+      const password = e.target.password.value;
+      try {
+        await signInWithEmailAndPassword(auth, email, password);
+      } catch (err) {
+        alertAuthError(err);
+      }
+    });
+
+    // ログアウト
+    logoutBtn.addEventListener("click", () => {
+      signOut(auth);
+    });
+
+    // 続行（プロフィールの有無に応じて profile/chat へ）
+    continueBtn.addEventListener("click", async () => {
+      const user = auth.currentUser;
+      if (!user) return window.location.href = "auth.html";
+      const profileDoc = await getDoc(doc(db, "users", user.uid));
+      if (profileDoc.exists()) {
+        window.location.href = "chat.html";
+      } else {
+        window.location.href = "profile.html";
+      }
+    });
+
+    // ログイン状態監視：ログインしたらプロフィールの有無を確認して自動遷移
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        // show auth forms
+        authBox.classList.remove("hidden");
+        welcomeBox.classList.add("hidden");
+        return;
+      }
+      // ログイン中表示
+      status.textContent = `ログイン中: ${user.email}`;
+      authBox.classList.add("hidden");
+      welcomeBox.classList.remove("hidden");
+
+      // プロフィールがあるか確認して自動遷移（手動続行も可）
+      try {
+        const profileDoc = await getDoc(doc(db, "users", user.uid));
+        if (profileDoc.exists()) {
+          // 既設定ならチャットへ
+          window.location.href = "chat.html";
+        } else {
+          // 未設定ならプロフィール設定へ
+          window.location.href = "profile.html";
+        }
+      } catch (err) {
+        // ネットワーク等で取得失敗した場合はボタンで続行させる
+        console.error("profile check failed:", err);
+      }
+    });
+
+    function alertAuthError(err) {
+      const code = err.code || "";
+      if (code === "auth/email-already-in-use") alert("このメールは既に使われています。");
+      else if (code === "auth/invalid-email") alert("メールアドレスの形式が正しくありません。");
+      else if (code === "auth/weak-password") alert("パスワードは6文字以上で設定してください。");
+      else if (code === "auth/user-not-found") alert("ユーザーが見つかりません。");
+      else if (code === "auth/wrong-password") alert("パスワードが違います。");
+      else alert(err.message || err);
+    }
+  </script>
+</body>
+</html>

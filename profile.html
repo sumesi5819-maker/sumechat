@@ -1,0 +1,163 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>SumeChat - プロフィール設定</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-indigo-50 to-blue-100 flex items-center justify-center">
+  <div class="w-full max-w-lg p-6">
+    <div class="bg-white rounded-2xl shadow p-6">
+      <h1 class="text-2xl font-bold text-center text-indigo-700 mb-4">プロフィール設定</h1>
+      <p id="accountEmail" class="text-center text-sm text-gray-500 mb-4"></p>
+
+      <form id="profileForm" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-700">ニックネーム</label>
+          <input name="nickname" type="text" required class="mt-1 block w-full border rounded p-2" placeholder="表示名 (例: taro)" />
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-gray-700">プロフィール画像</label>
+          <input name="image" type="file" accept="image/*" class="mt-1 block w-full" />
+          <div id="preview" class="mt-2"></div>
+        </div>
+
+        <div>
+          <label class="block text-sm font-medium text-gray-700">自己紹介</label>
+          <textarea name="bio" rows="3" class="mt-1 block w-full border rounded p-2" placeholder="よろしくお願いします！"></textarea>
+        </div>
+
+        <div class="flex gap-2">
+          <button type="submit" class="flex-1 bg-indigo-600 text-white py-2 rounded">保存してチャットへ</button>
+          <button id="skipBtn" type="button" class="flex-1 bg-gray-200 text-gray-700 py-2 rounded">後で設定する</button>
+        </div>
+      </form>
+      <p class="text-xs text-gray-400 mt-3">画像は自動で Firebase Storage にアップロードされます。</p>
+    </div>
+  </div>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+    import { getAuth, onAuthStateChanged, updateProfile } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { getFirestore, doc, getDoc, setDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+    import { getStorage, ref, uploadBytes, getDownloadURL } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-storage.js";
+
+    // ---- あなたの Firebase 設定 ----
+    const firebaseConfig = {
+      apiKey: "AIzaSyDPTL2NqEI64iBiMERkMm-YpIML_v9Tt70",
+      authDomain: "sumechat-bd830.firebaseapp.com",
+      projectId: "sumechat-bd830",
+      storageBucket: "sumechat-bd830.firebasestorage.app",
+      messagingSenderId: "384741331949",
+      appId: "1:384741331949:web:b02a286994d317490f4de4",
+      measurementId: "G-MQY6CT38Q3"
+    };
+    // --------------------------------
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+    const storage = getStorage(app);
+
+    const profileForm = document.getElementById("profileForm");
+    const accountEmail = document.getElementById("accountEmail");
+    const preview = document.getElementById("preview");
+    const skipBtn = document.getElementById("skipBtn");
+
+    let currentUser = null;
+
+    // 認証チェック -> プロフィールが既にあればフォームに反映
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        alert("ログインが必要です。");
+        window.location.href = "auth.html";
+        return;
+      }
+      currentUser = user;
+      accountEmail.textContent = `アカウント: ${user.email}`;
+
+      // 既存プロフィールがあるかチェック
+      try {
+        const userDoc = await getDoc(doc(db, "users", user.uid));
+        if (userDoc.exists()) {
+          const data = userDoc.data();
+          profileForm.nickname.value = data.nickname || "";
+          profileForm.bio.value = data.bio || "";
+          if (data.imageUrl) {
+            preview.innerHTML = `<img src="${data.imageUrl}" alt="preview" class="w-20 h-20 rounded-full object-cover">`;
+          }
+          // 既にプロフィールが設定済みならそのままチャットに行く（ユーザー希望によっては編集可）
+          // 自動的にチャットへ行かせたくない場合は下の行をコメントアウト
+          // window.location.href = "chat.html";
+        }
+      } catch (err) {
+        console.error("failed load profile:", err);
+      }
+    });
+
+    // 画像プレビュー処理
+    profileForm.image.addEventListener("change", (e) => {
+      const file = e.target.files[0];
+      if (!file) { preview.innerHTML = ""; return; }
+      const url = URL.createObjectURL(file);
+      preview.innerHTML = `<img src="${url}" alt="preview" class="w-20 h-20 rounded-full object-cover">`;
+    });
+
+    // 保存処理
+    profileForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      if (!currentUser) return alert("ログインしてください。");
+
+      const nickname = e.target.nickname.value.trim();
+      const bio = e.target.bio.value.trim();
+      const file = e.target.image.files[0];
+
+      let imageUrl = "";
+
+      try {
+        if (file) {
+          // Storageへアップロード（既存ファイルを上書きする）
+          const storageRef = ref(storage, `profileImages/${currentUser.uid}`);
+          await uploadBytes(storageRef, file);
+          imageUrl = await getDownloadURL(storageRef);
+        } else {
+          // 既存ドキュメントから imageUrl を取得（もしあれば）
+          const userDoc = await getDoc(doc(db, "users", currentUser.uid));
+          if (userDoc.exists()) {
+            imageUrl = userDoc.data().imageUrl || "";
+          }
+        }
+
+        // Firestore に保存
+        await setDoc(doc(db, "users", currentUser.uid), {
+          nickname,
+          bio,
+          imageUrl,
+          email: currentUser.email,
+          updatedAt: new Date()
+        });
+
+        // Auth のプロファイルも更新しておく（displayName / photoURL）
+        await updateProfile(currentUser, {
+          displayName: nickname || null,
+          photoURL: imageUrl || null
+        });
+
+        alert("プロフィールを保存しました。チャットへ移動します。");
+        window.location.href = "chat.html";
+      } catch (err) {
+        console.error(err);
+        alert("プロフィール保存中にエラーが発生しました: " + (err.message || err));
+      }
+    });
+
+    // スキップボタン：プロフィール未設定でもチャットへ行く（ユーザーの要望次第）
+    skipBtn.addEventListener("click", () => {
+      if (!currentUser) return;
+      window.location.href = "chat.html";
+    });
+  </script>
+</body>
+</html>

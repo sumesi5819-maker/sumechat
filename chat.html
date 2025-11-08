@@ -1,0 +1,203 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="utf-8" />
+  <title>SumeChat - チャット</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <style>
+    /* シンプルなスクロール調整 */
+    #messages { overscroll-behavior: contain; }
+  </style>
+</head>
+<body class="min-h-screen bg-gradient-to-br from-indigo-50 to-blue-100 flex flex-col">
+  <!-- header -->
+  <header class="bg-white shadow p-3 flex items-center justify-between">
+    <div id="userInfo" class="flex items-center gap-3">
+      <!-- プロフィール表示 -->
+    </div>
+    <div class="flex items-center gap-3">
+      <button id="profileEditBtn" class="text-sm text-gray-600 hover:underline">プロフィール編集</button>
+      <button id="logoutBtn" class="bg-red-500 text-white px-3 py-1 rounded">ログアウト</button>
+    </div>
+  </header>
+
+  <!-- chat area -->
+  <main id="messages" class="flex-1 overflow-auto p-4 space-y-2"></main>
+
+  <!-- input -->
+  <form id="messageForm" class="bg-white p-3 flex gap-2 items-center shadow">
+    <input name="message" autocomplete="off" placeholder="メッセージを入力..." class="flex-1 border rounded p-2" required />
+    <button class="bg-indigo-600 text-white px-4 py-2 rounded">送信</button>
+  </form>
+
+  <script type="module">
+    import { initializeApp } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-app.js";
+    import { getAuth, onAuthStateChanged, signOut } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-auth.js";
+    import { getFirestore, collection, addDoc, query, orderBy, onSnapshot, serverTimestamp, doc, getDoc } from "https://www.gstatic.com/firebasejs/11.0.0/firebase-firestore.js";
+
+    // ---- あなたの Firebase 設定 ----
+    const firebaseConfig = {
+      apiKey: "AIzaSyDPTL2NqEI64iBiMERkMm-YpIML_v9Tt70",
+      authDomain: "sumechat-bd830.firebaseapp.com",
+      projectId: "sumechat-bd830",
+      storageBucket: "sumechat-bd830.firebasestorage.app",
+      messagingSenderId: "384741331949",
+      appId: "1:384741331949:web:b02a286994d317490f4de4",
+      measurementId: "G-MQY6CT38Q3"
+    };
+    // --------------------------------
+
+    const app = initializeApp(firebaseConfig);
+    const auth = getAuth(app);
+    const db = getFirestore(app);
+
+    const userInfo = document.getElementById("userInfo");
+    const messagesEl = document.getElementById("messages");
+    const messageForm = document.getElementById("messageForm");
+    const logoutBtn = document.getElementById("logoutBtn");
+    const profileEditBtn = document.getElementById("profileEditBtn");
+
+    let currentUser = null;
+    let currentProfile = null;
+
+    // ログアウト
+    logoutBtn.addEventListener("click", async () => {
+      await signOut(auth);
+      window.location.href = "auth.html";
+    });
+
+    profileEditBtn.addEventListener("click", () => {
+      window.location.href = "profile.html";
+    });
+
+    // 認証チェック & プロフィール取得
+    onAuthStateChanged(auth, async (user) => {
+      if (!user) {
+        alert("ログインが必要です。");
+        window.location.href = "auth.html";
+        return;
+      }
+      currentUser = user;
+
+      // users コレクションからプロフィールを取得（ある場合）
+      try {
+        const pDoc = await getDoc(doc(db, "users", user.uid));
+        if (pDoc.exists()) {
+          currentProfile = pDoc.data();
+          // fallback to Auth displayName/photoURL if missing
+          currentProfile.nickname = currentProfile.nickname || user.displayName || user.email;
+          currentProfile.imageUrl = currentProfile.imageUrl || user.photoURL || "";
+        } else {
+          // プロフィールが未作成の場合は Auth の情報を用いる（最低限）
+          currentProfile = {
+            nickname: user.displayName || user.email,
+            imageUrl: user.photoURL || ""
+          };
+          // まだ profile を作成していないユーザーは profile.html に誘導してもOK.
+          // ここでは強制的に誘導しない（ユーザーに編集させる選択肢を残す）
+          // window.location.href = "profile.html";
+        }
+      } catch (err) {
+        console.error("failed to load profile:", err);
+        currentProfile = { nickname: user.displayName || user.email, imageUrl: user.photoURL || "" };
+      }
+
+      // ヘッダーに表示
+      renderHeader();
+
+      // メッセージ読み込み開始
+      startListeningMessages();
+    });
+
+    function renderHeader() {
+      userInfo.innerHTML = `
+        <img src="${currentProfile.imageUrl || 'https://placehold.co/40x40'}" alt="avatar" class="w-10 h-10 rounded-full object-cover">
+        <div>
+          <div class="text-sm font-medium">${escapeHtml(currentProfile.nickname)}</div>
+          <div class="text-xs text-gray-500">${escapeHtml(currentUser.email)}</div>
+        </div>
+      `;
+    }
+
+    // メッセージのリアルタイム受信
+    let unsubscribe = null;
+    function startListeningMessages() {
+      if (unsubscribe) unsubscribe();
+      const q = query(collection(db, "messages"), orderBy("timestamp", "asc"));
+      unsubscribe = onSnapshot(q, (snap) => {
+        messagesEl.innerHTML = "";
+        snap.forEach((docSnap) => {
+          const m = docSnap.data();
+          appendMessage(m);
+        });
+        // スクロール
+        messagesEl.scrollTop = messagesEl.scrollHeight;
+      }, (err) => {
+        console.error("snapshot error:", err);
+      });
+    }
+
+    function appendMessage(m) {
+      const isMine = currentUser && m.uid === currentUser.uid;
+      const wrapper = document.createElement("div");
+      wrapper.className = isMine ? "flex justify-end mb-3" : "flex justify-start mb-3";
+
+      // メッセージ中身
+      const inner = document.createElement("div");
+      inner.className = "flex items-end " + (isMine ? "flex-row-reverse" : "");
+      inner.innerHTML = `
+        <img src="${m.photoURL || 'https://placehold.co/40x40'}" class="w-8 h-8 rounded-full mx-2 object-cover">
+        <div class="max-w-[70%]">
+          <div class="text-xs text-gray-500 mb-1">${escapeHtml(m.name || "")} <span class="text-[10px] text-gray-400"> ${m.timestamp?.toDate ? formatTs(m.timestamp) : ''}</span></div>
+          <div class="inline-block bg-${isMine ? 'indigo' : 'gray'}-100 rounded-lg p-3 break-words">${escapeHtml(m.text)}</div>
+        </div>
+      `;
+      wrapper.appendChild(inner);
+      messagesEl.appendChild(wrapper);
+    }
+
+    // 送信
+    messageForm.addEventListener("submit", async (e) => {
+      e.preventDefault();
+      const input = messageForm.message;
+      const text = input.value.trim();
+      if (!text) return;
+      try {
+        await addDoc(collection(db, "messages"), {
+          uid: currentUser.uid,
+          name: currentProfile.nickname || currentUser.email,
+          photoURL: currentProfile.imageUrl || "",
+          text,
+          timestamp: serverTimestamp()
+        });
+        input.value = "";
+      } catch (err) {
+        console.error("send failed:", err);
+        alert("メッセージ送信に失敗しました");
+      }
+    });
+
+    // ユーティリティ
+    function escapeHtml(unsafe) {
+      if (!unsafe) return "";
+      return String(unsafe)
+        .replaceAll("&", "&amp;")
+        .replaceAll("<", "&lt;")
+        .replaceAll(">", "&gt;")
+        .replaceAll('"', "&quot;")
+        .replaceAll("'", "&#039;");
+    }
+
+    function formatTs(ts) {
+      try {
+        // Firestore timestamp に対応
+        const d = ts.toDate ? ts.toDate() : new Date(ts);
+        return d.toLocaleTimeString();
+      } catch {
+        return "";
+      }
+    }
+  </script>
+</body>
+</html>
